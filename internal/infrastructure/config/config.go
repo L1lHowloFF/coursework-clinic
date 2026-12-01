@@ -24,6 +24,10 @@ type Config struct {
 
 	// MaxUploadBytes — максимальный размер загружаемого файла.
 	MaxUploadBytes int64
+
+	// Первый администратор создаётся при запуске, если его ещё нет.
+	AdminEmail    string
+	AdminPassword string
 }
 
 // Load собирает конфигурацию; для каждого параметра есть значение по умолчанию,
@@ -40,6 +44,8 @@ func Load() Config {
 		MinioBucket:    env("MINIO_BUCKET", "clinic-media"),
 		MinioUseSSL:    env("MINIO_USE_SSL", "false") == "true",
 		MaxUploadBytes: envInt("MAX_UPLOAD_BYTES", 10<<20),
+		AdminEmail:     env("ADMIN_EMAIL", "admin@clinic.local"),
+		AdminPassword:  env("ADMIN_PASSWORD", "admin12345"),
 	}
 }
 
