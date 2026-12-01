@@ -1,0 +1,24 @@
+sequenceDiagram
+    autonumber
+    actor P as Пациент
+    participant H as HTTP-контроллер
+    participant UC as MediaUseCase
+    participant IMG as Thumbnail
+    participant S3 as S3
+    participant MR as MediaRepo
+    P->>H: POST .../documents (файл)
+    H->>UC: UploadDocument
+    Note over UC: владелец записи?<br/>запись не отменена?<br/>тип по сигнатуре,<br/>размер ≤ 10 МБ
+    UC->>S3: Put(оригинал)
+    opt изображение
+        UC->>IMG: Thumbnail(data)
+        IMG-->>UC: JPEG ≤ 320 px
+        UC->>S3: Put(превью)
+    end
+    UC->>MR: Create(метаданные)
+    alt ошибка
+        UC->>S3: Delete(объекты)
+        H-->>P: 4xx / 500
+    else успешно
+        H-->>P: 201 Created
+    end

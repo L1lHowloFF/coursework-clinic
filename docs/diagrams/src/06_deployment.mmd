@@ -1,0 +1,11 @@
+flowchart LR
+    browser["🖥 Браузер<br/>веб-клиент, Swagger UI"]
+    subgraph docker["Docker Compose"]
+        direction LR
+        app["app<br/>Go-сервер :8080<br/>(cmd/server)"]
+        db[("db<br/>PostgreSQL 17<br/>users, doctors, slots,<br/>appointments, media_files")]
+        s3[("s3<br/>RustFS, S3 API :9000<br/>бакет clinic-media:<br/>оригиналы и превью")]
+    end
+    browser -- "HTTP, REST JSON,<br/>multipart/form-data" --> app
+    app -- "pgx, SQL" --> db
+    app -- "S3 API, minio-go" --> s3

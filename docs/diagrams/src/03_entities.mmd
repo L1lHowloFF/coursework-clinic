@@ -1,0 +1,86 @@
+classDiagram
+    direction TB
+    class User {
+        +int64 ID
+        +string Email
+        +string PasswordHash
+        +string FullName
+        +string Phone
+        +Role Role
+        +NewUser(email, fullName, phone, role) User
+    }
+    class Role {
+        <<enumeration>>
+        patient
+        doctor
+        admin
+    }
+    class Doctor {
+        +int64 ID
+        +int64 UserID
+        +int64 SpecialtyID
+        +string Cabinet
+        +string Bio
+        +int64 PhotoID
+        +Validate() error
+    }
+    class Specialty {
+        +int64 ID
+        +string Name
+    }
+    class Slot {
+        +int64 ID
+        +int64 DoctorID
+        +Time StartsAt
+        +Time EndsAt
+        +bool Booked
+        +NewSlot(doctorID, start, end, now) Slot
+        +Overlaps(other) bool
+        +GenerateSlots(doctorID, from, to, step, now) Slot[]
+    }
+    class Appointment {
+        +int64 ID
+        +int64 PatientID
+        +int64 DoctorID
+        +int64 SlotID
+        +AppointmentStatus Status
+        +string Complaint
+        +string DoctorNotes
+        +NewAppointment(patientID, slot, complaint, now) Appointment
+        +Cancel(by, now) error
+        +Complete(notes, now) error
+        +Active() bool
+    }
+    class AppointmentStatus {
+        <<enumeration>>
+        booked
+        cancelled
+        completed
+    }
+    class MediaFile {
+        +int64 ID
+        +int64 OwnerID
+        +MediaKind Kind
+        +int64 AppointmentID
+        +string ContentType
+        +int64 Size
+        +string ObjectKey
+        +string ThumbnailKey
+        +NewMediaFile(owner, kind, name, type, size, max, now) MediaFile
+        +IsImage() bool
+    }
+    class MediaKind {
+        <<enumeration>>
+        doctor_photo
+        medical_document
+    }
+    User --> Role
+    Doctor "1" --> "1" User : учётная запись
+    Doctor "*" --> "1" Specialty
+    Slot "*" --> "1" Doctor
+    Appointment "*" --> "1" Slot
+    Appointment "*" --> "1" User : пациент
+    Appointment --> AppointmentStatus
+    MediaFile "*" --> "0..1" Appointment
+    MediaFile --> MediaKind
+    Doctor "1" --> "0..1" MediaFile : фото

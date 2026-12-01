@@ -1,0 +1,68 @@
+classDiagram
+    direction LR
+    class Router {
+        +NewRouter(handlers, tokens)
+    }
+    class Handlers {
+        +register() login() me()
+        +listDoctors() createDoctor()
+        +listSlots() generateSlots()
+        +bookAppointment() cancelAppointment()
+        +uploadDocument() downloadMedia()
+    }
+    class Middleware {
+        +authenticate(tokens)
+        +requireAuth()
+        +logRequests()
+    }
+    class UserRepo
+    class DoctorRepo
+    class SlotRepo
+    class AppointmentRepo
+    class MediaRepo
+    class MinioStorage
+    class ThumbnailMaker
+    class BcryptHasher
+    class JWT {
+        +Issue(user) string
+        +Parse(token) Actor
+    }
+    class UserRepository {
+        <<interface>>
+    }
+    class DoctorRepository {
+        <<interface>>
+    }
+    class SlotRepository {
+        <<interface>>
+    }
+    class AppointmentRepository {
+        <<interface>>
+    }
+    class MediaRepository {
+        <<interface>>
+    }
+    class FileStorage {
+        <<interface>>
+    }
+    class ImageProcessor {
+        <<interface>>
+    }
+    class PasswordHasher {
+        <<interface>>
+    }
+    class TokenIssuer {
+        <<interface>>
+    }
+    Router --> Handlers
+    Router --> Middleware
+    Middleware ..> JWT
+    UserRepo ..|> UserRepository
+    DoctorRepo ..|> DoctorRepository
+    SlotRepo ..|> SlotRepository
+    AppointmentRepo ..|> AppointmentRepository
+    MediaRepo ..|> MediaRepository
+    MinioStorage ..|> FileStorage
+    ThumbnailMaker ..|> ImageProcessor
+    BcryptHasher ..|> PasswordHasher
+    JWT ..|> TokenIssuer

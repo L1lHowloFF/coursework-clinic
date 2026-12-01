@@ -1,0 +1,29 @@
+sequenceDiagram
+    autonumber
+    actor P as Пациент
+    participant H as HTTP-контроллер
+    participant UC as AppointmentUseCase
+    participant R as Репозитории
+    participant DB as PostgreSQL
+    P->>H: POST /appointments {slot_id}
+    Note over H: проверка JWT → Actor
+    H->>UC: Book(actor, slotID)
+    UC->>R: SlotRepo.GetByID
+    R->>DB: SELECT слот
+    R-->>UC: Slot
+    Note over UC: entity.NewAppointment:<br/>слот свободен и в будущем
+    UC->>R: CountActive, HasOverlap
+    R-->>UC: ограничения соблюдены
+    UC->>R: AppointmentRepo.Create
+    R->>DB: INSERT appointments
+    alt слот уже занят
+        DB-->>R: unique_violation
+        R-->>UC: ErrConflict
+        UC-->>H: ErrConflict
+        H-->>P: 409 Conflict
+    else успешно
+        DB-->>R: id
+        R-->>UC: Appointment
+        UC-->>H: Appointment
+        H-->>P: 201 Created
+    end

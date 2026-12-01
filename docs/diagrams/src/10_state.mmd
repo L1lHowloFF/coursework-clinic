@@ -1,0 +1,7 @@
+stateDiagram-v2
+    direction LR
+    [*] --> booked : Book() — слот свободен и в будущем
+    booked --> cancelled : Cancel() — пациент не позднее 2 ч, врач или администратор до начала
+    booked --> completed : Complete() — лечащий врач после начала приёма
+    cancelled --> [*]
+    completed --> [*]

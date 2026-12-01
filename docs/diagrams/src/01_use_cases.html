@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<style>
+  body { margin: 0; background: #fff; }
+  #diagram { display: inline-block; padding: 10px; }
+  text { font-family: Arial, sans-serif; font-size: 15px; fill: #111; }
+  .uc { fill: #f2f2f2; stroke: #333; stroke-width: 1.5; }
+  .actor { fill: none; stroke: #111; stroke-width: 2; }
+  .assoc { stroke: #333; stroke-width: 1.3; }
+  .dep { fill: none; stroke: #333; stroke-width: 1.3; stroke-dasharray: 6 4; }
+  .gen { stroke: #333; stroke-width: 1.5; }
+  .small { font-size: 13px; font-style: italic; }
+</style>
+</head>
+<body>
+<div id="diagram">
+<svg id="svg" xmlns="http://www.w3.org/2000/svg" width="1060" height="880" viewBox="0 0 1060 880">
+  <defs>
+    <marker id="open" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10" fill="none" stroke="#333" stroke-width="1.5"/>
+    </marker>
+    <marker id="tri" viewBox="0 0 12 12" refX="11" refY="6" markerWidth="14" markerHeight="14" orient="auto-start-reverse">
+      <path d="M0,0 L12,6 L0,12 Z" fill="#fff" stroke="#333" stroke-width="1.3"/>
+    </marker>
+  </defs>
+  <rect x="240" y="20" width="580" height="840" fill="#fbfbfb" stroke="#333" stroke-width="1.5"/>
+  <text x="530" y="46" text-anchor="middle" font-weight="bold">Система записи к врачу</text>
+  <g id="lines"></g>
+  <g id="ucs"></g>
+  <g id="actors"></g>
+</svg>
+</div>
+<script>
+const NS = 'http://www.w3.org/2000/svg';
+const el = (tag, attrs, parent, text) => {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (text) e.textContent = text;
+  document.getElementById(parent).appendChild(e);
+  return e;
+};
+const CX = 530, RX = 200, RY = 24, Y0 = 95, STEP = 58;
+const ucs = [
+  'Просмотреть каталог врачей', 'Просмотреть свободное время', 'Зарегистрироваться', 'Войти в систему',
+  'Записаться на приём', 'Прикрепить медицинский документ', 'Просмотреть историю приёмов', 'Отменить запись',
+  'Просмотреть документы пациента', 'Завершить приём, внести заключение', 'Сформировать расписание',
+  'Загрузить фото врача', 'Добавить врача',
+];
+const cy = (i) => Y0 + i * STEP;
+ucs.forEach((name, i) => {
+  el('ellipse', { cx: CX, cy: cy(i), rx: RX, ry: RY, class: 'uc' }, 'ucs');
+  el('text', { x: CX, y: cy(i) + 5, 'text-anchor': 'middle' }, 'ucs', name);
+});
+
+// Актёры: x, y — точка «пояса»; side — с какой стороны системы.
+const actors = {
+  guest:   { name: 'Гость', x: 110, y: 200, side: 'L', uc: [0, 1, 2, 3] },
+  patient: { name: 'Пациент', x: 110, y: 560, side: 'L', uc: [4, 5, 6, 7] },
+  doctor:  { name: 'Врач', x: 950, y: 500, side: 'R', uc: [6, 7, 8, 9, 10, 11] },
+  admin:   { name: 'Администратор', x: 950, y: 760, side: 'R', uc: [7, 10, 11, 12] },
+};
+for (const a of Object.values(actors)) {
+  const { x, y } = a;
+  el('circle', { cx: x, cy: y - 52, r: 14, class: 'actor' }, 'actors');
+  el('line', { x1: x, y1: y - 38, x2: x, y2: y, class: 'actor' }, 'actors');
+  el('line', { x1: x - 22, y1: y - 26, x2: x + 22, y2: y - 26, class: 'actor' }, 'actors');
+  el('line', { x1: x, y1: y, x2: x - 18, y2: y + 30, class: 'actor' }, 'actors');
+  el('line', { x1: x, y1: y, x2: x + 18, y2: y + 30, class: 'actor' }, 'actors');
+  el('text', { x, y: y + 52, 'text-anchor': 'middle', 'font-weight': 'bold' }, 'actors', a.name);
+  const ax = a.side === 'L' ? x + 26 : x - 26;
+  for (const i of a.uc) {
+    const ex = a.side === 'L' ? CX - RX : CX + RX;
+    el('line', { x1: ax, y1: y - 26, x2: ex, y2: cy(i), class: 'assoc' }, 'lines');
+  }
+}
+// Обобщение: пациент — частный случай гостя (наследует его варианты использования).
+el('line', { x1: 110, y1: 560 - 70, x2: 110, y2: 200 + 60, class: 'gen', 'marker-end': 'url(#tri)' }, 'lines');
+
+// «include» и «extend» — справа от эллипсов.
+const curve = (from, to, label) => {
+  const x = CX + RX - 18;
+  const y1 = cy(from) - RY + 6, y2 = cy(to) + RY - 6;
+  el('path', { d: `M${x},${y1} C${x + 60},${y1 - 8} ${x + 60},${y2 + 8} ${x + 4},${y2 + 2}`,
+               class: 'dep', 'marker-end': 'url(#open)' }, 'lines');
+  el('text', { x: x + 50, y: (y1 + y2) / 2 + 5, class: 'small' }, 'lines', label);
+};
+curve(4, 3, '«include»');
+curve(5, 4, '«extend»');
+</script>
+</body>
+</html>

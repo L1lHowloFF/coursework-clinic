@@ -1,0 +1,59 @@
+erDiagram
+    users ||--o| doctors : "учётная запись"
+    specialties ||--o{ doctors : "специальность"
+    doctors ||--o{ slots : "расписание"
+    slots ||--o{ appointments : "слот"
+    users ||--o{ appointments : "пациент"
+    doctors ||--o{ appointments : "врач"
+    appointments ||--o{ media_files : "документы"
+    users ||--o{ media_files : "владелец"
+    media_files |o--o| doctors : "фото"
+    users {
+        bigserial id PK
+        text email UK
+        text password_hash
+        text full_name
+        text phone
+        text role "patient, doctor, admin"
+        timestamptz created_at
+    }
+    specialties {
+        bigserial id PK
+        text name UK
+    }
+    doctors {
+        bigserial id PK
+        bigint user_id FK
+        bigint specialty_id FK
+        text cabinet
+        text bio
+        bigint photo_id FK
+    }
+    slots {
+        bigserial id PK
+        bigint doctor_id FK
+        timestamptz starts_at
+        timestamptz ends_at
+    }
+    appointments {
+        bigserial id PK
+        bigint patient_id FK
+        bigint doctor_id FK
+        bigint slot_id FK "UNIQUE при status = booked"
+        text status "booked, cancelled, completed"
+        text complaint
+        text doctor_notes
+        timestamptz created_at
+    }
+    media_files {
+        bigserial id PK
+        bigint owner_id FK
+        text kind "doctor_photo, medical_document"
+        bigint appointment_id FK
+        text original_name
+        text content_type
+        bigint size_bytes
+        text object_key UK
+        text thumbnail_key
+        timestamptz created_at
+    }

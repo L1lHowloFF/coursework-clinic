@@ -1,0 +1,75 @@
+classDiagram
+    direction LR
+    class AuthUseCase {
+        +Register(in) AuthResult
+        +Login(email, password) AuthResult
+        +Me(actor) User
+        +EnsureAdmin(email, password) bool
+    }
+    class DoctorUseCase {
+        +Create(actor, in) Doctor
+        +List(specialtyID) Doctor[]
+        +Get(id) Doctor
+        +Specialties() Specialty[]
+    }
+    class ScheduleUseCase {
+        +Generate(actor, in) int
+        +List(doctorID, from, to, onlyFree) Slot[]
+    }
+    class AppointmentUseCase {
+        +Book(actor, slotID, complaint) Appointment
+        +Cancel(actor, id) Appointment
+        +Complete(actor, id, notes) Appointment
+        +ListMine(actor) Appointment[]
+        +Get(actor, id) Appointment
+    }
+    class MediaUseCase {
+        +UploadDoctorPhoto(actor, doctorID, in) MediaFile
+        +UploadDocument(actor, appointmentID, in) MediaFile
+        +ListForAppointment(actor, id) MediaFile[]
+        +Open(actor, id, thumbnail) Content
+        +Delete(actor, id) error
+    }
+    class UserRepository {
+        <<interface>>
+    }
+    class DoctorRepository {
+        <<interface>>
+    }
+    class SlotRepository {
+        <<interface>>
+    }
+    class AppointmentRepository {
+        <<interface>>
+    }
+    class MediaRepository {
+        <<interface>>
+    }
+    class FileStorage {
+        <<interface>>
+        +Put(key, reader, size, type) error
+        +Get(key) ReadCloser
+        +Delete(key) error
+    }
+    class ImageProcessor {
+        <<interface>>
+        +Thumbnail(data) bytes
+    }
+    class PasswordHasher {
+        <<interface>>
+    }
+    class TokenIssuer {
+        <<interface>>
+    }
+    AuthUseCase ..> UserRepository
+    AuthUseCase ..> PasswordHasher
+    AuthUseCase ..> TokenIssuer
+    DoctorUseCase ..> DoctorRepository
+    ScheduleUseCase ..> SlotRepository
+    ScheduleUseCase ..> DoctorRepository
+    AppointmentUseCase ..> AppointmentRepository
+    AppointmentUseCase ..> SlotRepository
+    MediaUseCase ..> MediaRepository
+    MediaUseCase ..> FileStorage
+    MediaUseCase ..> ImageProcessor
+    MediaUseCase ..> AppointmentRepository
