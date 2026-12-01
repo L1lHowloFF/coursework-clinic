@@ -1,0 +1,448 @@
+openapi: 3.0.3
+info:
+  title: API системы записи к врачу
+  version: 1.0.0
+  description: |
+    Серверная часть интернет-ресурса записи на приём к врачу.
+
+    **Роли:** пациент (`patient`), врач (`doctor`), администратор (`admin`).
+    Для защищённых методов передавайте заголовок `Authorization: Bearer <token>`,
+    токен выдаётся методами `/auth/register` и `/auth/login`.
+
+    **Мультимедиа:** фото врачей и медицинские документы пациентов (JPEG, PNG, PDF до 10 МБ)
+    хранятся в S3-совместимом хранилище; для изображений автоматически создаётся превью.
+servers:
+  - url: /api/v1
+tags:
+  - name: Авторизация
+  - name: Врачи
+  - name: Расписание
+  - name: Записи
+  - name: Мультимедиа
+
+paths:
+  /auth/register:
+    post:
+      tags: [Авторизация]
+      summary: Регистрация пациента
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RegisterRequest' }
+      responses:
+        '201': { description: Пациент зарегистрирован, content: { application/json: { schema: { $ref: '#/components/schemas/AuthResponse' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /auth/login:
+    post:
+      tags: [Авторизация]
+      summary: Вход по email и паролю
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, password]
+              properties:
+                email: { type: string, format: email, example: admin@clinic.local }
+                password: { type: string, example: admin12345 }
+      responses:
+        '200': { description: Успешный вход, content: { application/json: { schema: { $ref: '#/components/schemas/AuthResponse' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /auth/me:
+    get:
+      tags: [Авторизация]
+      summary: Профиль текущего пользователя
+      responses:
+        '200': { description: Профиль, content: { application/json: { schema: { $ref: '#/components/schemas/User' } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /specialties:
+    get:
+      tags: [Врачи]
+      summary: Справочник специальностей
+      security: []
+      responses:
+        '200':
+          description: Список специальностей
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Specialty' } }
+
+  /doctors:
+    get:
+      tags: [Врачи]
+      summary: Список врачей
+      security: []
+      parameters:
+        - { name: specialty_id, in: query, schema: { type: integer }, description: Фильтр по специальности }
+      responses:
+        '200':
+          description: Врачи
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Doctor' } }
+    post:
+      tags: [Врачи]
+      summary: Добавить врача (администратор)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreateDoctorRequest' }
+      responses:
+        '201': { description: Врач создан, content: { application/json: { schema: { $ref: '#/components/schemas/Doctor' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /doctors/{id}:
+    get:
+      tags: [Врачи]
+      summary: Карточка врача
+      security: []
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': { description: Врач, content: { application/json: { schema: { $ref: '#/components/schemas/Doctor' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /doctors/{id}/photo:
+    post:
+      tags: [Мультимедиа]
+      summary: Загрузить фото врача (администратор или сам врач)
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: '#/components/schemas/FileUpload' }
+      responses:
+        '201': { description: Фото загружено, content: { application/json: { schema: { $ref: '#/components/schemas/MediaFile' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /doctors/{id}/slots:
+    get:
+      tags: [Расписание]
+      summary: Слоты расписания врача
+      security: []
+      parameters:
+        - { $ref: '#/components/parameters/Id' }
+        - { name: from, in: query, schema: { type: string, format: date-time }, description: 'Начало интервала (по умолчанию — сейчас)' }
+        - { name: to, in: query, schema: { type: string, format: date-time }, description: 'Конец интервала (по умолчанию — +7 дней)' }
+        - { name: free, in: query, schema: { type: boolean }, description: Только свободные }
+      responses:
+        '200':
+          description: Слоты
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Slot' } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Расписание]
+      summary: Сформировать расписание (администратор или сам врач)
+      description: Нарезает рабочий интервал на приёмы заданной длительности (10–120 минут). Существующие слоты не дублируются.
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [from, to, duration_minutes]
+              properties:
+                from: { type: string, format: date-time, example: '2026-12-02T09:00:00+03:00' }
+                to: { type: string, format: date-time, example: '2026-12-02T13:00:00+03:00' }
+                duration_minutes: { type: integer, example: 30 }
+      responses:
+        '201':
+          description: Количество созданных слотов
+          content:
+            application/json:
+              schema: { type: object, properties: { created: { type: integer } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /appointments:
+    get:
+      tags: [Записи]
+      summary: Мои записи (пациент) или мои приёмы (врач)
+      responses:
+        '200':
+          description: Записи
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/Appointment' } }
+    post:
+      tags: [Записи]
+      summary: Записаться на приём (пациент)
+      description: |
+        Правила: слот свободен и ещё не начался; не более 5 активных записей;
+        у пациента нет другой записи на это же время.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [slot_id]
+              properties:
+                slot_id: { type: integer }
+                complaint: { type: string, maxLength: 1000, example: 'Кашель, температура 37.5' }
+      responses:
+        '201': { description: Запись создана, content: { application/json: { schema: { $ref: '#/components/schemas/Appointment' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /appointments/{id}:
+    get:
+      tags: [Записи]
+      summary: Запись на приём
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': { description: Запись, content: { application/json: { schema: { $ref: '#/components/schemas/Appointment' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /appointments/{id}/cancel:
+    post:
+      tags: [Записи]
+      summary: Отменить запись
+      description: Пациент может отменить запись не позднее чем за 2 часа до приёма.
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200': { description: Запись отменена, content: { application/json: { schema: { $ref: '#/components/schemas/Appointment' } } } }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /appointments/{id}/complete:
+    post:
+      tags: [Записи]
+      summary: Завершить приём и записать заключение (врач)
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                notes: { type: string, example: 'ОРВИ. Обильное питьё, контроль через 5 дней.' }
+      responses:
+        '200': { description: Приём завершён, content: { application/json: { schema: { $ref: '#/components/schemas/Appointment' } } } }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /appointments/{id}/documents:
+    get:
+      tags: [Мультимедиа]
+      summary: Документы, прикреплённые к записи
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200':
+          description: Документы
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: '#/components/schemas/MediaFile' } }
+        '404': { $ref: '#/components/responses/NotFound' }
+    post:
+      tags: [Мультимедиа]
+      summary: Прикрепить медицинский документ (пациент)
+      description: Снимок или результат анализа в формате JPEG, PNG или PDF. Тип определяется по содержимому файла.
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema: { $ref: '#/components/schemas/FileUpload' }
+      responses:
+        '201': { description: Документ загружен, content: { application/json: { schema: { $ref: '#/components/schemas/MediaFile' } } } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /media/{id}:
+    get:
+      tags: [Мультимедиа]
+      summary: Скачать файл
+      description: Фото врачей доступны всем; медицинские документы — пациенту, его врачу и администратору.
+      security: [{}, { bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200':
+          description: Содержимое файла
+          content:
+            image/jpeg: { schema: { type: string, format: binary } }
+            image/png: { schema: { type: string, format: binary } }
+            application/pdf: { schema: { type: string, format: binary } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    delete:
+      tags: [Мультимедиа]
+      summary: Удалить свой медицинский документ
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '204': { description: Удалено }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /media/{id}/thumbnail:
+    get:
+      tags: [Мультимедиа]
+      summary: Превью изображения (JPEG, до 320 px)
+      security: [{}, { bearerAuth: [] }]
+      parameters: [{ $ref: '#/components/parameters/Id' }]
+      responses:
+        '200':
+          description: Превью
+          content:
+            image/jpeg: { schema: { type: string, format: binary } }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+security:
+  - bearerAuth: []
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
+
+  responses:
+    BadRequest:
+      description: Некорректные данные
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Unauthorized:
+      description: Требуется авторизация
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Forbidden:
+      description: Недостаточно прав
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    NotFound:
+      description: Объект не найден
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+    Conflict:
+      description: Конфликт с текущим состоянием (слот занят, запись уже отменена и т. п.)
+      content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+
+  schemas:
+    Error:
+      type: object
+      properties:
+        error: { type: string, example: 'конфликт с текущим состоянием: слот уже занят' }
+
+    Role:
+      type: string
+      enum: [patient, doctor, admin]
+
+    User:
+      type: object
+      properties:
+        id: { type: integer }
+        email: { type: string, format: email }
+        full_name: { type: string }
+        phone: { type: string }
+        role: { $ref: '#/components/schemas/Role' }
+
+    RegisterRequest:
+      type: object
+      required: [email, password, full_name]
+      properties:
+        email: { type: string, format: email, example: ivanov@mail.ru }
+        password: { type: string, minLength: 8, example: patient123 }
+        full_name: { type: string, example: Иванов Иван Иванович }
+        phone: { type: string, example: '+79990000001' }
+
+    AuthResponse:
+      type: object
+      properties:
+        token: { type: string }
+        user: { $ref: '#/components/schemas/User' }
+
+    Specialty:
+      type: object
+      properties:
+        id: { type: integer }
+        name: { type: string, example: Терапевт }
+
+    Doctor:
+      type: object
+      properties:
+        id: { type: integer }
+        full_name: { type: string }
+        specialty_id: { type: integer }
+        specialty: { type: string }
+        cabinet: { type: string }
+        bio: { type: string }
+        photo_url: { type: string, nullable: true }
+        photo_thumbnail_url: { type: string, nullable: true }
+
+    CreateDoctorRequest:
+      type: object
+      required: [email, password, full_name, specialty_id, cabinet]
+      properties:
+        email: { type: string, format: email }
+        password: { type: string, minLength: 8 }
+        full_name: { type: string }
+        phone: { type: string }
+        specialty_id: { type: integer }
+        cabinet: { type: string, example: '214' }
+        bio: { type: string }
+
+    Slot:
+      type: object
+      properties:
+        id: { type: integer }
+        doctor_id: { type: integer }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        booked: { type: boolean }
+
+    Appointment:
+      type: object
+      properties:
+        id: { type: integer }
+        patient_id: { type: integer }
+        patient_name: { type: string }
+        doctor_id: { type: integer }
+        doctor_name: { type: string }
+        specialty: { type: string }
+        cabinet: { type: string }
+        slot_id: { type: integer }
+        starts_at: { type: string, format: date-time }
+        ends_at: { type: string, format: date-time }
+        status: { type: string, enum: [booked, cancelled, completed] }
+        complaint: { type: string }
+        doctor_notes: { type: string }
+        created_at: { type: string, format: date-time }
+
+    FileUpload:
+      type: object
+      required: [file]
+      properties:
+        file: { type: string, format: binary }
+
+    MediaFile:
+      type: object
+      properties:
+        id: { type: integer }
+        kind: { type: string, enum: [doctor_photo, medical_document] }
+        appointment_id: { type: integer, nullable: true }
+        original_name: { type: string }
+        content_type: { type: string }
+        size: { type: integer }
+        url: { type: string }
+        thumbnail_url: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }

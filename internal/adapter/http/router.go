@@ -5,6 +5,9 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+
+	"clinic/api"
+	"clinic/web"
 )
 
 // NewRouter собирает все маршруты REST API v1.
@@ -15,6 +18,11 @@ func NewRouter(h *Handlers, tokens TokenParser) chi.Router {
 	r.Get("/health", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
+
+	// Клиентская часть: веб-страница, контракт OpenAPI и Swagger UI.
+	r.Get("/", static("text/html; charset=utf-8", web.Index))
+	r.Get("/openapi.yaml", static("application/yaml; charset=utf-8", api.OpenAPI))
+	r.Get("/swagger", static("text/html; charset=utf-8", api.SwaggerUI))
 
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Use(authenticate(tokens))
@@ -50,4 +58,11 @@ func NewRouter(h *Handlers, tokens TokenParser) chi.Router {
 		})
 	})
 	return r
+}
+
+func static(contentType string, body []byte) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", contentType)
+		w.Write(body)
+	}
 }
