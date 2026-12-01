@@ -31,7 +31,7 @@ type Config struct {
 func Load() Config {
 	return Config{
 		HTTPAddr:       env("HTTP_ADDR", ":8080"),
-		DatabaseURL:    env("DATABASE_URL", "postgres://clinic:clinic@localhost:5432/clinic?sslmode=disable"),
+		DatabaseURL:    env("DATABASE_URL", "postgres://clinic:clinic@localhost:5433/clinic?sslmode=disable"),
 		JWTSecret:      env("JWT_SECRET", "dev-secret-change-me"),
 		JWTTTL:         envDuration("JWT_TTL", 24*time.Hour),
 		MinioEndpoint:  env("MINIO_ENDPOINT", "localhost:9000"),
