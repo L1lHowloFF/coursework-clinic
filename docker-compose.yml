@@ -1,4 +1,19 @@
 services:
+  app:
+    build: .
+    environment:
+      DATABASE_URL: postgres://clinic:clinic@db:5432/clinic?sslmode=disable
+      MINIO_ENDPOINT: s3:9000
+      JWT_SECRET: ${JWT_SECRET:-dev-secret-change-me}
+    ports:
+      - "8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+      s3:
+        condition: service_started
+    restart: on-failure
+
   db:
     image: postgres:17-alpine
     environment:
