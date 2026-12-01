@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Запись к врачу</title>
+<style>
+  :root { --c: #1f6feb; --bg: #f5f7fa; --card: #fff; --muted: #667085; --err: #c0362c; --ok: #1a7f37; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, sans-serif; background: var(--bg); color: #1d2433; }
+  header { background: var(--c); color: #fff; padding: 12px 16px; display: flex; justify-content: space-between; align-items: center; }
+  header h1 { font-size: 18px; margin: 0; }
+  header a { color: #fff; }
+  main { max-width: 960px; margin: 0 auto; padding: 16px; }
+  section { background: var(--card); border-radius: 10px; padding: 16px; margin-bottom: 16px; box-shadow: 0 1px 3px #0001; }
+  h2 { font-size: 17px; margin: 0 0 12px; }
+  input, select, textarea, button { font: inherit; padding: 7px 10px; border: 1px solid #ccd; border-radius: 6px; }
+  button { background: var(--c); color: #fff; border: 0; cursor: pointer; }
+  button.secondary { background: #eef; color: var(--c); }
+  button.danger { background: #fdecea; color: var(--err); }
+  form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 12px; }
+  .doctor { border: 1px solid #e3e6ee; border-radius: 8px; padding: 10px; cursor: pointer; }
+  .doctor.active { border-color: var(--c); box-shadow: 0 0 0 2px #1f6feb33; }
+  .doctor img, .avatar { width: 64px; height: 64px; border-radius: 50%; object-fit: cover; background: #dde3ee; float: left; margin-right: 10px; }
+  .muted { color: var(--muted); font-size: 13px; }
+  .slots { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .slots button { background: #e8f0fe; color: var(--c); }
+  .appt { border-top: 1px solid #eee; padding: 10px 0; }
+  .status-booked { color: var(--c); } .status-cancelled { color: var(--err); } .status-completed { color: var(--ok); }
+  .docs { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 6px; }
+  .docs a { display: inline-flex; flex-direction: column; align-items: center; font-size: 12px; max-width: 90px; word-break: break-all; }
+  .docs img { width: 80px; height: 80px; object-fit: cover; border-radius: 6px; }
+  #msg { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); padding: 10px 16px; border-radius: 8px; color: #fff; display: none; }
+  .hidden { display: none; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Поликлиника — запись к врачу</h1>
+  <div><span id="who"></span> <a href="/swagger">API</a> <button id="logout" class="secondary hidden">Выйти</button></div>
+</header>
+<main>
+  <section id="auth">
+    <h2>Вход</h2>
+    <form id="login-form">
+      <input name="email" type="email" placeholder="Email" required>
+      <input name="password" type="password" placeholder="Пароль" required>
+      <button>Войти</button>
+    </form>
+    <h2 style="margin-top:16px">Регистрация пациента</h2>
+    <form id="register-form">
+      <input name="full_name" placeholder="ФИО" required>
+      <input name="email" type="email" placeholder="Email" required>
+      <input name="phone" placeholder="Телефон">
+      <input name="password" type="password" placeholder="Пароль (от 8 символов)" required minlength="8">
+      <button>Зарегистрироваться</button>
+    </form>
+  </section>
+
+  <section>
+    <h2>Врачи</h2>
+    <select id="specialty"><option value="0">Все специальности</option></select>
+    <div class="grid" id="doctors" style="margin-top:12px"></div>
+    <div id="slots-box" class="hidden">
+      <h2 style="margin-top:16px">Свободное время: <span id="slots-doctor"></span></h2>
+      <input id="complaint" placeholder="Жалобы (необязательно)" style="width:100%">
+      <div class="slots" id="slots"></div>
+    </div>
+  </section>
+
+  <section id="mine" class="hidden">
+    <h2 id="mine-title">Мои записи</h2>
+    <div id="appointments"></div>
+  </section>
+</main>
+<div id="msg"></div>
+
+<script>
+const API = '/api/v1';
+let token = localStorage.getItem('token');
+let me = null;
+let currentDoctor = null;
+
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fmt = (t) => new Date(t).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+const statusName = { booked: 'запланирован', cancelled: 'отменён', completed: 'состоялся' };
+
+function toast(text, ok = true) {
+  const m = $('#msg');
+  m.textContent = text;
+  m.style.background = ok ? 'var(--ok)' : 'var(--err)';
+  m.style.display = 'block';
+  clearTimeout(m.t);
+  m.t = setTimeout(() => (m.style.display = 'none'), 3000);
+}
+
+async function api(method, path, body) {
+  const opts = { method, headers: {} };
+  if (token) opts.headers.Authorization = 'Bearer ' + token;
+  if (body instanceof FormData) opts.body = body;
+  else if (body) { opts.body = JSON.stringify(body); opts.headers['Content-Type'] = 'application/json'; }
+  const r = await fetch(API + path, opts);
+  if (r.status === 204) return null;
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error || r.statusText);
+  return data;
+}
+
+// Файлы документов защищены токеном, поэтому скачиваются через fetch и показываются как blob.
+async function blobURL(path) {
+  const r = await fetch(path, { headers: token ? { Authorization: 'Bearer ' + token } : {} });
+  if (!r.ok) throw new Error('не удалось загрузить файл');
+  return URL.createObjectURL(await r.blob());
+}
+
+async function loadMe() {
+  me = null;
+  if (token) {
+    try { me = await api('GET', '/auth/me'); } catch { token = null; localStorage.removeItem('token'); }
+  }
+  $('#auth').classList.toggle('hidden', !!me);
+  $('#logout').classList.toggle('hidden', !me);
+  $('#mine').classList.toggle('hidden', !me || me.role === 'admin');
+  $('#who').textContent = me ? `${me.full_name} (${{ patient: 'пациент', doctor: 'врач', admin: 'администратор' }[me.role]})` : '';
+  $('#mine-title').textContent = me?.role === 'doctor' ? 'Мои приёмы' : 'Мои записи';
+  if (me && me.role !== 'admin') loadAppointments();
+}
+
+async function loadSpecialties() {
+  for (const s of await api('GET', '/specialties')) {
+    $('#specialty').insertAdjacentHTML('beforeend', `<option value="${s.id}">${esc(s.name)}</option>`);
+  }
+}
+
+async function loadDoctors() {
+  const list = await api('GET', '/doctors?specialty_id=' + $('#specialty').value);
+  $('#doctors').innerHTML = list.length ? list.map((d) => `
+    <div class="doctor" data-id="${d.id}">
+      ${d.photo_thumbnail_url ? `<img src="${d.photo_thumbnail_url}" alt="">` : '<div class="avatar"></div>'}
+      <b>${esc(d.full_name)}</b><br>
+      <span class="muted">${esc(d.specialty)}, каб. ${esc(d.cabinet)}</span>
+      <div class="muted" style="clear:both">${esc(d.bio)}</div>
+    </div>`).join('') : '<p class="muted">Врачей пока нет.</p>';
+  document.querySelectorAll('.doctor').forEach((el) => el.onclick = () => selectDoctor(list.find((d) => d.id == el.dataset.id)));
+}
+
+async function selectDoctor(d) {
+  currentDoctor = d;
+  document.querySelectorAll('.doctor').forEach((el) => el.classList.toggle('active', el.dataset.id == d.id));
+  $('#slots-box').classList.remove('hidden');
+  $('#slots-doctor').textContent = d.full_name;
+  const slots = await api('GET', `/doctors/${d.id}/slots?free=true`);
+  $('#slots').innerHTML = slots.length
+    ? slots.map((s) => `<button data-id="${s.id}">${fmt(s.starts_at)}</button>`).join('')
+    : '<span class="muted">Свободного времени на ближайшую неделю нет.</span>';
+  document.querySelectorAll('#slots button').forEach((b) => b.onclick = () => book(b.dataset.id));
+}
+
+async function book(slotId) {
+  if (!me) return toast('Войдите или зарегистрируйтесь, чтобы записаться', false);
+  try {
+    await api('POST', '/appointments', { slot_id: +slotId, complaint: $('#complaint').value });
+    toast('Вы записаны на приём');
+    $('#complaint').value = '';
+    selectDoctor(currentDoctor);
+    loadAppointments();
+  } catch (e) { toast(e.message, false); }
+}
+
+async function loadAppointments() {
+  const list = await api('GET', '/appointments');
+  const box = $('#appointments');
+  if (!list.length) { box.innerHTML = '<p class="muted">Записей пока нет.</p>'; return; }
+  box.innerHTML = list.map((a) => `
+    <div class="appt" data-id="${a.id}">
+      <b>${fmt(a.starts_at)}</b> —
+      ${me.role === 'doctor' ? esc(a.patient_name) : `${esc(a.doctor_name)} (${esc(a.specialty)}), каб. ${esc(a.cabinet)}`}
+      <span class="status-${a.status}">· ${statusName[a.status]}</span>
+      ${a.complaint ? `<div class="muted">Жалобы: ${esc(a.complaint)}</div>` : ''}
+      ${a.doctor_notes ? `<div>Заключение: ${esc(a.doctor_notes)}</div>` : ''}
+      <div class="docs"></div>
+      <form style="margin-top:6px">
+        ${a.status === 'booked' ? '<button type="button" class="danger" data-act="cancel">Отменить</button>' : ''}
+        ${me.role === 'patient' && a.status !== 'cancelled' ? '<input type="file" accept="image/jpeg,image/png,application/pdf"><button type="button" class="secondary" data-act="upload">Прикрепить документ</button>' : ''}
+        ${me.role === 'doctor' && a.status === 'booked' ? '<input placeholder="Заключение" data-notes><button type="button" data-act="complete">Завершить приём</button>' : ''}
+      </form>
+    </div>`).join('');
+  box.querySelectorAll('.appt').forEach((el) => {
+    const id = el.dataset.id;
+    loadDocs(id, el.querySelector('.docs'));
+    el.querySelectorAll('button[data-act]').forEach((b) => b.onclick = () => action(b.dataset.act, id, el));
+  });
+}
+
+async function loadDocs(id, box) {
+  const docs = await api('GET', `/appointments/${id}/documents`);
+  for (const d of docs) {
+    const a = document.createElement('a');
+    a.href = '#';
+    a.title = d.original_name;
+    a.onclick = async (e) => { e.preventDefault(); window.open(await blobURL(d.url)); };
+    a.innerHTML = d.thumbnail_url ? '<img alt="">' : '<span style="font-size:40px">📄</span>';
+    a.insertAdjacentText('beforeend', d.original_name);
+    if (d.thumbnail_url) blobURL(d.thumbnail_url).then((u) => (a.querySelector('img').src = u));
+    box.append(a);
+  }
+}
+
+async function action(act, id, el) {
+  try {
+    if (act === 'cancel') await api('POST', `/appointments/${id}/cancel`);
+    if (act === 'complete') await api('POST', `/appointments/${id}/complete`, { notes: el.querySelector('[data-notes]').value });
+    if (act === 'upload') {
+      const f = el.querySelector('input[type=file]').files[0];
+      if (!f) return toast('Выберите файл', false);
+      const fd = new FormData();
+      fd.append('file', f);
+      await api('POST', `/appointments/${id}/documents`, fd);
+    }
+    toast('Готово');
+    loadAppointments();
+    if (currentDoctor) selectDoctor(currentDoctor);
+  } catch (e) { toast(e.message, false); }
+}
+
+function formData(form) { return Object.fromEntries(new FormData(form)); }
+
+$('#login-form').onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    const r = await api('POST', '/auth/login', formData(e.target));
+    token = r.token; localStorage.setItem('token', token); loadMe();
+  } catch (err) { toast(err.message, false); }
+};
+$('#register-form').onsubmit = async (e) => {
+  e.preventDefault();
+  try {
+    const r = await api('POST', '/auth/register', formData(e.target));
+    token = r.token; localStorage.setItem('token', token); loadMe(); toast('Регистрация прошла успешно');
+  } catch (err) { toast(err.message, false); }
+};
+$('#logout').onclick = () => { token = null; localStorage.removeItem('token'); loadMe(); };
+$('#specialty').onchange = loadDoctors;
+
+loadSpecialties().then(loadDoctors);
+loadMe();
+</script>
+</body>
+</html>
