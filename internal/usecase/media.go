@@ -38,15 +38,42 @@ type UploadInput struct {
 }
 
 // UploadDoctorPhoto загружает фото врача (администратор или сам врач).
+// Прежнее фото, если оно было, удаляется из БД и хранилища, чтобы не копились файлы-сироты.
 func (uc *MediaUseCase) UploadDoctorPhoto(ctx context.Context, actor Actor, doctorID int64, in UploadInput) (entity.MediaFile, error) {
 	if err := canManage(ctx, uc.doctors, actor, doctorID); err != nil {
+		return entity.MediaFile{}, err
+	}
+	d, err := uc.doctors.GetByID(ctx, doctorID)
+	if err != nil {
 		return entity.MediaFile{}, err
 	}
 	m, err := uc.store(ctx, actor, entity.MediaDoctorPhoto, nil, in)
 	if err != nil {
 		return m, err
 	}
-	return m, uc.doctors.SetPhoto(ctx, doctorID, m.ID)
+	if err := uc.doctors.SetPhoto(ctx, doctorID, m.ID); err != nil {
+		uc.removeObjects(ctx, m)
+		return m, err
+	}
+	if d.PhotoID != nil {
+		uc.removeOldPhoto(ctx, *d.PhotoID)
+	}
+	return m, nil
+}
+
+// removeOldPhoto удаляет заменённое фото врача. Ошибка только журналируется:
+// новое фото уже сохранено, и запрос пользователя выполнен.
+func (uc *MediaUseCase) removeOldPhoto(ctx context.Context, id int64) {
+	old, err := uc.media.GetByID(ctx, id)
+	if err != nil {
+		log.Printf("старое фото %d не найдено: %v", id, err)
+		return
+	}
+	if err := uc.media.Delete(ctx, id); err != nil {
+		log.Printf("не удалось удалить запись о старом фото %d: %v", id, err)
+		return
+	}
+	uc.removeObjects(ctx, old)
 }
 
 // UploadDocument прикрепляет медицинский документ к записи на приём.
