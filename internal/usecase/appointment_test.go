@@ -102,6 +102,8 @@ func (m *memAppointments) Finish(_ context.Context, a entity.Appointment) error 
 
 var testNow = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
 
+func testClock() time.Time { return testNow }
+
 const (
 	patientA = 100
 	patientB = 101

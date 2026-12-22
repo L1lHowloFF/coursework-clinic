@@ -228,3 +228,45 @@ func TestDoctorScheduleOverlap(t *testing.T) {
 		t.Fatalf("одновременно создано %d пересекающихся расписаний, допустимо одно", ok)
 	}
 }
+
+// Замена фото удаляет прежние метаданные и ставит файлы в очередь в одной
+// транзакции, в том числе при одновременных заменах.
+func TestReplacePhotoQueuesOldFiles(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	d := e.doctor(t)
+	photo := func(n int) func() error {
+		m := entity.MediaFile{OwnerID: d.UserID, Kind: entity.MediaDoctorPhoto, OriginalName: "a.png", ContentType: "image/png",
+			Size: 1, ObjectKey: fmt.Sprintf("k%d", n), ThumbnailKey: fmt.Sprintf("t%d", n), CreatedAt: time.Now()}
+		if err := e.media.Create(ctx, &m); err != nil {
+			t.Fatal(err)
+		}
+		return func() error { return e.doctors.ReplacePhoto(ctx, d.ID, m.ID) }
+	}
+	const n = 6
+	var fns []func() error
+	for i := 0; i < n; i++ {
+		fns = append(fns, photo(i))
+	}
+	if ok := parallel(t, fns...); ok != n {
+		t.Fatalf("успешных замен %d из %d", ok, n)
+	}
+	var left int
+	if err := e.pool.QueryRow(ctx, `SELECT count(*) FROM media_files`).Scan(&left); err != nil || left != 1 {
+		t.Fatalf("осталось фото: %d, %v; ожидалось одно", left, err)
+	}
+	queue := repository.NewDeletionRepo(e.pool)
+	keys, err := queue.Due(ctx, 100)
+	if err != nil || len(keys) != 2*(n-1) {
+		t.Fatalf("в очереди %d объектов, %v; ожидалось %d", len(keys), err, 2*(n-1))
+	}
+	if err := queue.Failed(ctx, keys[0], errors.New("сбой")); err != nil {
+		t.Fatal(err)
+	}
+	if err := queue.Done(ctx, keys[1]); err != nil {
+		t.Fatal(err)
+	}
+	if rest, err := queue.Due(ctx, 100); err != nil || len(rest) != len(keys)-2 {
+		t.Fatalf("после сбоя и удаления к выполнению готовы %d, %v", len(rest), err)
+	}
+}

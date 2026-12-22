@@ -48,18 +48,20 @@ func main() {
 	slots := repository.NewSlotRepo(pool)
 	appointments := repository.NewAppointmentRepo(pool)
 	media := repository.NewMediaRepo(pool)
+	deletions := repository.NewDeletionRepo(pool)
 	hasher := auth.BcryptHasher{}
 	tokens := auth.NewJWT(cfg.JWTSecret, cfg.JWTTTL)
 	now := usecase.Clock(time.Now)
 
 	// Слой Сценариев.
 	authUC := usecase.NewAuthUseCase(users, hasher, tokens, now)
+	mediaUC := usecase.NewMediaUseCase(doctors, appointments, media, deletions, files, storage.NewThumbnailMaker(), cfg.MaxUploadBytes, now)
 	handlers := &httpapi.Handlers{
 		Auth:         authUC,
 		Doctors:      usecase.NewDoctorUseCase(doctors, hasher, now),
 		Schedule:     usecase.NewScheduleUseCase(doctors, slots, now),
 		Appointments: usecase.NewAppointmentUseCase(doctors, slots, appointments, now),
-		Media:        usecase.NewMediaUseCase(doctors, appointments, media, files, storage.NewThumbnailMaker(), cfg.MaxUploadBytes, now),
+		Media:        mediaUC,
 		MaxUpload:    cfg.MaxUploadBytes,
 	}
 
@@ -68,6 +70,8 @@ func main() {
 	} else if created {
 		log.Printf("создан администратор %s", cfg.AdminEmail)
 	}
+
+	go cleanUpStorage(ctx, mediaUC)
 
 	srv := &http.Server{
 		Addr:              cfg.HTTPAddr,
@@ -86,4 +90,25 @@ func main() {
 		log.Fatal(err)
 	}
 	log.Print("сервер остановлен")
+}
+
+// cleanUpStorage раз в 30 секунд повторяет удаление файлов, которые не удалось
+// убрать из хранилища сразу.
+func cleanUpStorage(ctx context.Context, media *usecase.MediaUseCase) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			n, err := media.CleanUp(ctx)
+			if err != nil {
+				log.Printf("очистка хранилища: %v", err)
+			}
+			if n > 0 {
+				log.Printf("очистка хранилища: удалено объектов %d", n)
+			}
+		}
+	}
 }

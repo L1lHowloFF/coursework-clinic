@@ -5,13 +5,18 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"time"
 
 	"clinic/internal/entity"
 )
+
+// cleanUpBatch — сколько объектов удаляется за один проход очистки.
+const cleanUpBatch = 20
 
 // MediaUseCase — работа с мультимедийными файлами: фото врачей и медицинские
 // документы пациентов (снимки, результаты анализов) с автоматическими превью.
@@ -19,6 +24,7 @@ type MediaUseCase struct {
 	doctors      DoctorRepository
 	appointments AppointmentRepository
 	media        MediaRepository
+	queue        DeletionQueue
 	storage      FileStorage
 	images       ImageProcessor
 	maxSize      int64
@@ -26,9 +32,9 @@ type MediaUseCase struct {
 }
 
 func NewMediaUseCase(doctors DoctorRepository, appointments AppointmentRepository, media MediaRepository,
-	storage FileStorage, images ImageProcessor, maxSize int64, now Clock) *MediaUseCase {
+	queue DeletionQueue, storage FileStorage, images ImageProcessor, maxSize int64, now Clock) *MediaUseCase {
 	return &MediaUseCase{doctors: doctors, appointments: appointments, media: media,
-		storage: storage, images: images, maxSize: maxSize, now: now}
+		queue: queue, storage: storage, images: images, maxSize: maxSize, now: now}
 }
 
 // UploadInput — загружаемый файл.
@@ -38,42 +44,26 @@ type UploadInput struct {
 }
 
 // UploadDoctorPhoto загружает фото врача (администратор или сам врач).
-// Прежнее фото, если оно было, удаляется из БД и хранилища, чтобы не копились файлы-сироты.
+// Прежнее фото заменяется в одной транзакции, а его файлы удаляются через очередь:
+// если хранилище недоступно, удаление повторит фоновая задача.
 func (uc *MediaUseCase) UploadDoctorPhoto(ctx context.Context, actor Actor, doctorID int64, in UploadInput) (entity.MediaFile, error) {
 	if err := canManage(ctx, uc.doctors, actor, doctorID); err != nil {
-		return entity.MediaFile{}, err
-	}
-	d, err := uc.doctors.GetByID(ctx, doctorID)
-	if err != nil {
 		return entity.MediaFile{}, err
 	}
 	m, err := uc.store(ctx, actor, entity.MediaDoctorPhoto, nil, in)
 	if err != nil {
 		return m, err
 	}
-	if err := uc.doctors.SetPhoto(ctx, doctorID, m.ID); err != nil {
-		uc.removeObjects(ctx, m)
+	if err := uc.doctors.ReplacePhoto(ctx, doctorID, m.ID); err != nil {
+		// Новое фото не назначено — убираем и его метаданные, и файлы.
+		if derr := uc.media.Delete(context.WithoutCancel(ctx), m.ID); derr != nil {
+			log.Printf("не удалось удалить неиспользованное фото %d: %v", m.ID, derr)
+		}
+		uc.cleanUpNow(ctx)
 		return m, err
 	}
-	if d.PhotoID != nil {
-		uc.removeOldPhoto(ctx, *d.PhotoID)
-	}
+	uc.cleanUpNow(ctx)
 	return m, nil
-}
-
-// removeOldPhoto удаляет заменённое фото врача. Ошибка только журналируется:
-// новое фото уже сохранено, и запрос пользователя выполнен.
-func (uc *MediaUseCase) removeOldPhoto(ctx context.Context, id int64) {
-	old, err := uc.media.GetByID(ctx, id)
-	if err != nil {
-		log.Printf("старое фото %d не найдено: %v", id, err)
-		return
-	}
-	if err := uc.media.Delete(ctx, id); err != nil {
-		log.Printf("не удалось удалить запись о старом фото %d: %v", id, err)
-		return
-	}
-	uc.removeObjects(ctx, old)
 }
 
 // UploadDocument прикрепляет медицинский документ к записи на приём.
@@ -160,7 +150,7 @@ func (uc *MediaUseCase) Delete(ctx context.Context, actor Actor, id int64) error
 	if err := uc.media.Delete(ctx, id); err != nil {
 		return err
 	}
-	uc.removeObjects(ctx, m)
+	uc.cleanUpNow(ctx)
 	return nil
 }
 
@@ -182,36 +172,72 @@ func (uc *MediaUseCase) store(ctx context.Context, actor Actor, kind entity.Medi
 	m.ObjectKey = fmt.Sprintf("%s/%s%s", kind, id, extension(ct))
 
 	if err := uc.storage.Put(ctx, m.ObjectKey, bytes.NewReader(data), m.Size, ct); err != nil {
+		uc.discard(ctx, m)
 		return m, err
 	}
 	if m.IsImage() {
 		thumb, err := uc.images.Thumbnail(data)
 		if err != nil {
-			uc.removeObjects(ctx, m)
+			uc.discard(ctx, m)
 			return m, fmt.Errorf("%w: не удалось прочитать изображение", entity.ErrValidation)
 		}
 		m.ThumbnailKey = fmt.Sprintf("%s/%s_thumb.jpg", kind, id)
 		if err := uc.storage.Put(ctx, m.ThumbnailKey, bytes.NewReader(thumb), int64(len(thumb)), "image/jpeg"); err != nil {
-			uc.removeObjects(ctx, m)
+			uc.discard(ctx, m)
 			return m, err
 		}
 	}
 	if err := uc.media.Create(ctx, &m); err != nil {
-		uc.removeObjects(ctx, m)
+		uc.discard(ctx, m)
 		return m, err
 	}
 	return m, nil
 }
 
-func (uc *MediaUseCase) removeObjects(ctx context.Context, m entity.MediaFile) {
-	for _, k := range []string{m.ObjectKey, m.ThumbnailKey} {
-		if k == "" {
+// discard убирает файлы, загрузка которых не завершилась.
+func (uc *MediaUseCase) discard(ctx context.Context, m entity.MediaFile) {
+	if err := uc.queue.Enqueue(context.WithoutCancel(ctx), m.Keys()...); err != nil {
+		log.Printf("не удалось поставить в очередь на удаление %v: %v", m.Keys(), err)
+		return
+	}
+	uc.cleanUpNow(ctx)
+}
+
+// cleanUpNow сразу пробует очистить хранилище. Отмена запроса клиентом очистку не
+// прерывает, а ожидание ограничено: неудалённое останется в очереди.
+func (uc *MediaUseCase) cleanUpNow(ctx context.Context) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+	defer cancel()
+	if _, err := uc.CleanUp(ctx); err != nil {
+		log.Printf("очистка хранилища отложена: %v", err)
+	}
+}
+
+// CleanUp удаляет из хранилища объекты, стоящие в очереди, и возвращает число
+// удалённых. Объект покидает очередь только после успешного удаления.
+func (uc *MediaUseCase) CleanUp(ctx context.Context) (int, error) {
+	keys, err := uc.queue.Due(ctx, cleanUpBatch)
+	if err != nil {
+		return 0, err
+	}
+	deleted := 0
+	var failed []error
+	for _, key := range keys {
+		if err := uc.storage.Delete(ctx, key); err != nil {
+			failed = append(failed, fmt.Errorf("%s: %w", key, err))
+			// Причину сохраняем, даже если время на саму очистку вышло.
+			if qerr := uc.queue.Failed(context.WithoutCancel(ctx), key, err); qerr != nil {
+				failed = append(failed, qerr)
+			}
 			continue
 		}
-		if err := uc.storage.Delete(ctx, k); err != nil {
-			log.Printf("не удалось удалить объект %s: %v", k, err)
+		if err := uc.queue.Done(ctx, key); err != nil {
+			failed = append(failed, err)
+			continue
 		}
+		deleted++
 	}
+	return deleted, errors.Join(failed...)
 }
 
 func randomID() string {

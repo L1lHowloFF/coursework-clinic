@@ -62,9 +62,23 @@ func (r *DoctorRepo) List(ctx context.Context, specialtyID int64) ([]entity.Doct
 	return list, rows.Err()
 }
 
-func (r *DoctorRepo) SetPhoto(ctx context.Context, doctorID, mediaID int64) error {
-	_, err := r.db.Exec(ctx, `UPDATE doctors SET photo_id = $2 WHERE id = $1`, doctorID, mediaID)
-	return mapErr(err, "врач")
+// ReplacePhoto блокирует строку врача, поэтому из двух одновременных замен
+// вторая увидит фото, назначенное первой, и корректно его удалит.
+func (r *DoctorRepo) ReplacePhoto(ctx context.Context, doctorID, mediaID int64) error {
+	return pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
+		var old *int64
+		err := tx.QueryRow(ctx, `SELECT photo_id FROM doctors WHERE id = $1 FOR NO KEY UPDATE`, doctorID).Scan(&old)
+		if err != nil {
+			return mapErr(err, "врач")
+		}
+		if _, err := tx.Exec(ctx, `UPDATE doctors SET photo_id = $2 WHERE id = $1`, doctorID, mediaID); err != nil {
+			return mapErr(err, "врач")
+		}
+		if old == nil {
+			return nil
+		}
+		return deleteMedia(ctx, tx, *old)
+	})
 }
 
 func (r *DoctorRepo) ListSpecialties(ctx context.Context) ([]entity.Specialty, error) {

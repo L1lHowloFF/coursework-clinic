@@ -42,6 +42,15 @@ type MediaFile struct {
 // IsImage сообщает, является ли файл изображением.
 func (m MediaFile) IsImage() bool { return imageTypes[m.ContentType] }
 
+// Keys возвращает ключи всех объектов файла в хранилище: оригинала и превью.
+func (m MediaFile) Keys() []string {
+	keys := []string{m.ObjectKey}
+	if m.ThumbnailKey != "" {
+		keys = append(keys, m.ThumbnailKey)
+	}
+	return keys
+}
+
 // NewMediaFile проверяет тип и размер файла в зависимости от его назначения.
 func NewMediaFile(ownerID int64, kind MediaKind, name, contentType string, size, maxSize int64, now time.Time) (MediaFile, error) {
 	switch {

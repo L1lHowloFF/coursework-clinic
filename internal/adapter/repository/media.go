@@ -49,7 +49,16 @@ func (r *MediaRepo) ListByAppointment(ctx context.Context, appointmentID int64) 
 }
 
 func (r *MediaRepo) Delete(ctx context.Context, id int64) error {
-	_, err := r.db.Exec(ctx, `DELETE FROM media_files WHERE id = $1`, id)
+	return pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error { return deleteMedia(ctx, tx, id) })
+}
+
+// deleteMedia удаляет метаданные файла и ставит его объекты в очередь на удаление.
+func deleteMedia(ctx context.Context, tx pgx.Tx, id int64) error {
+	_, err := tx.Exec(ctx,
+		`WITH removed AS (DELETE FROM media_files WHERE id = $1 RETURNING object_key, thumbnail_key)
+		 INSERT INTO object_deletions (object_key)
+		 SELECT key FROM removed, unnest(ARRAY[object_key, thumbnail_key]) AS key WHERE key <> ''
+		 ON CONFLICT DO NOTHING`, id)
 	return mapErr(err, "файл")
 }
 

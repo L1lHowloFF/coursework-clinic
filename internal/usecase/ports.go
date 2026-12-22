@@ -35,7 +35,9 @@ type DoctorRepository interface {
 	GetByUserID(ctx context.Context, userID int64) (entity.Doctor, error)
 	// List возвращает врачей; specialtyID = 0 — без фильтра.
 	List(ctx context.Context, specialtyID int64) ([]entity.Doctor, error)
-	SetPhoto(ctx context.Context, doctorID, mediaID int64) error
+	// ReplacePhoto назначает врачу новое фото. Метаданные прежнего фото удаляются, а его
+	// файлы ставятся в очередь на удаление в той же транзакции.
+	ReplacePhoto(ctx context.Context, doctorID, mediaID int64) error
 	ListSpecialties(ctx context.Context) ([]entity.Specialty, error)
 	SpecialtyExists(ctx context.Context, id int64) (bool, error)
 }
@@ -70,7 +72,19 @@ type MediaRepository interface {
 	Create(ctx context.Context, m *entity.MediaFile) error
 	GetByID(ctx context.Context, id int64) (entity.MediaFile, error)
 	ListByAppointment(ctx context.Context, appointmentID int64) ([]entity.MediaFile, error)
+	// Delete удаляет метаданные и в той же транзакции ставит файлы в очередь на удаление.
 	Delete(ctx context.Context, id int64) error
+}
+
+// DeletionQueue — очередь объектов, которые нужно удалить из файлового хранилища.
+// Объект остаётся в очереди, пока удаление не подтверждено.
+type DeletionQueue interface {
+	Enqueue(ctx context.Context, keys ...string) error
+	// Due возвращает ключи, для которых подошло время очередной попытки.
+	Due(ctx context.Context, limit int) ([]string, error)
+	Done(ctx context.Context, key string) error
+	// Failed сохраняет причину сбоя и откладывает следующую попытку.
+	Failed(ctx context.Context, key string, cause error) error
 }
 
 // FileStorage — объектное хранилище содержимого файлов (S3/MinIO).
