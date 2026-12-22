@@ -33,6 +33,7 @@
   .docs a { display: inline-flex; flex-direction: column; align-items: center; font-size: 12px; max-width: 90px; word-break: break-all; }
   .docs img { width: 80px; height: 80px; object-fit: cover; border-radius: 6px; }
   #msg { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); padding: 10px 16px; border-radius: 8px; color: #fff; display: none; }
+  button:disabled { opacity: .5; cursor: default; }
   .hidden { display: none; }
 </style>
 </head>
@@ -147,12 +148,25 @@ async function loadDoctors() {
   document.querySelectorAll('.doctor').forEach((el) => el.onclick = () => selectDoctor(list.find((d) => d.id == el.dataset.id)));
 }
 
+// Пока расписание выбранного врача не получено, прежних кнопок на экране нет. Ответ,
+// пришедший после выбора другого врача, отбрасывается по номеру запроса.
+let slotsRequest = 0;
+
 async function selectDoctor(d) {
+  const request = ++slotsRequest;
   currentDoctor = d;
   document.querySelectorAll('.doctor').forEach((el) => el.classList.toggle('active', el.dataset.id == d.id));
   $('#slots-box').classList.remove('hidden');
   $('#slots-doctor').textContent = d.full_name;
-  const slots = await api('GET', `/doctors/${d.id}/slots?free=true`);
+  $('#slots').innerHTML = '<span class="muted">Загружаем расписание…</span>';
+  let slots;
+  try {
+    slots = await api('GET', `/doctors/${d.id}/slots?free=true`);
+  } catch (e) {
+    if (request === slotsRequest) $('#slots').innerHTML = `<span class="muted">Не удалось загрузить расписание: ${esc(e.message)}</span>`;
+    return;
+  }
+  if (request !== slotsRequest) return;
   $('#slots').innerHTML = slots.length
     ? slots.map((s) => `<button data-id="${s.id}">${fmt(s.starts_at)}</button>`).join('')
     : '<span class="muted">Свободного времени на ближайшую неделю нет.</span>';
@@ -161,13 +175,14 @@ async function selectDoctor(d) {
 
 async function book(slotId) {
   if (!me) return toast('Войдите или зарегистрируйтесь, чтобы записаться', false);
+  document.querySelectorAll('#slots button').forEach((b) => (b.disabled = true));
   try {
     await api('POST', '/appointments', { slot_id: +slotId, complaint: $('#complaint').value });
     toast('Вы записаны на приём');
     $('#complaint').value = '';
-    selectDoctor(currentDoctor);
     loadAppointments();
   } catch (e) { toast(e.message, false); }
+  selectDoctor(currentDoctor);
 }
 
 async function loadAppointments() {
