@@ -23,7 +23,7 @@ func (BcryptHasher) Hash(p string) (string, error) {
 }
 
 func (BcryptHasher) Compare(hash, p string) bool {
-	return bcrypt.CompareHashAndPassword([]byte(hash), []byte(p)) == nil
+	return len(p) <= entity.MaxPasswordBytes && bcrypt.CompareHashAndPassword([]byte(hash), []byte(p)) == nil
 }
 
 // JWT выпускает и проверяет токены доступа (HMAC-SHA256).

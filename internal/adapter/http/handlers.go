@@ -3,6 +3,7 @@ package http
 import (
 	"fmt"
 	"io"
+	"log"
 	"mime"
 	"net/http"
 	"strconv"
@@ -31,7 +32,7 @@ func (h *Handlers) register(w http.ResponseWriter, r *http.Request) {
 		FullName string `json:"full_name"`
 		Phone    string `json:"phone"`
 	}
-	if err := decode(r, &in); err != nil {
+	if err := decode(w, r, &in); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -48,7 +49,7 @@ func (h *Handlers) login(w http.ResponseWriter, r *http.Request) {
 		Email    string `json:"email"`
 		Password string `json:"password"`
 	}
-	if err := decode(r, &in); err != nil {
+	if err := decode(w, r, &in); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -123,7 +124,7 @@ func (h *Handlers) createDoctor(w http.ResponseWriter, r *http.Request) {
 		Cabinet     string `json:"cabinet"`
 		Bio         string `json:"bio"`
 	}
-	if err := decode(r, &in); err != nil {
+	if err := decode(w, r, &in); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -169,7 +170,7 @@ func (h *Handlers) generateSlots(w http.ResponseWriter, r *http.Request) {
 		To              time.Time `json:"to"`
 		DurationMinutes int       `json:"duration_minutes"`
 	}
-	if err := decode(r, &in); err != nil {
+	if err := decode(w, r, &in); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -190,7 +191,7 @@ func (h *Handlers) bookAppointment(w http.ResponseWriter, r *http.Request) {
 		SlotID    int64  `json:"slot_id"`
 		Complaint string `json:"complaint"`
 	}
-	if err := decode(r, &in); err != nil {
+	if err := decode(w, r, &in); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -248,7 +249,7 @@ func (h *Handlers) completeAppointment(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Notes string `json:"notes"`
 	}
-	if err := decode(r, &in); err != nil {
+	if err := decode(w, r, &in); err != nil {
 		writeError(w, r, err)
 		return
 	}
@@ -343,16 +344,26 @@ func (h *Handlers) downloadMedia(thumbnail bool) http.HandlerFunc {
 			writeError(w, r, err)
 			return
 		}
-		defer c.Body.Close()
-		w.Header().Set("Content-Type", c.ContentType)
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": c.File.OriginalName}))
-		if c.File.Kind == entity.MediaDoctorPhoto {
-			w.Header().Set("Cache-Control", "public, max-age=86400")
-		} else {
-			w.Header().Set("Cache-Control", "private, no-store")
-		}
-		io.Copy(w, c.Body)
+		sendFile(w, r, c)
+	}
+}
+
+// sendFile отправляет файл клиенту. Заголовки к моменту ошибки уже ушли, поэтому код
+// ответа изменить нельзя: сбой журналируется, а соединение обрывается, чтобы клиент
+// не принял неполный файл за целый.
+func sendFile(w http.ResponseWriter, r *http.Request, c usecase.Content) {
+	defer c.Body.Close()
+	w.Header().Set("Content-Type", c.ContentType)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": c.File.OriginalName}))
+	if c.File.Kind == entity.MediaDoctorPhoto {
+		w.Header().Set("Cache-Control", "public, max-age=86400")
+	} else {
+		w.Header().Set("Cache-Control", "private, no-store")
+	}
+	if n, err := io.Copy(w, c.Body); err != nil {
+		log.Printf("%s %s: передача файла %d прервана после %d байт: %v", r.Method, r.URL.Path, c.File.ID, n, err)
+		panic(http.ErrAbortHandler)
 	}
 }
 

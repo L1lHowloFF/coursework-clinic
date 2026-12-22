@@ -5,6 +5,8 @@ package http
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"strconv"
@@ -21,7 +23,9 @@ type errorDTO struct {
 func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
-	json.NewEncoder(w).Encode(v)
+	if err := json.NewEncoder(w).Encode(v); err != nil {
+		log.Printf("отправка JSON-ответа: %v", err)
+	}
 }
 
 // writeError переводит ошибку предметной области в HTTP-код.
@@ -47,13 +51,33 @@ func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	writeJSON(w, status, errorDTO{Error: msg})
 }
 
-func decode(r *http.Request, v any) error {
-	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 1<<20))
+// maxJSONBody — предельный размер JSON-запроса.
+const maxJSONBody = 1 << 20
+
+// decode читает тело запроса целиком: в нём должен быть ровно один объект JSON,
+// а общий размер вместе с данными после объекта — не больше maxJSONBody.
+func decode(w http.ResponseWriter, r *http.Request, v any) error {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
-		return errors.Join(entity.ErrValidation, errors.New("некорректный JSON: "+err.Error()))
+		return jsonError(err)
 	}
-	return nil
+	var extra json.RawMessage
+	switch err := dec.Decode(&extra); {
+	case errors.Is(err, io.EOF):
+		return nil
+	case err != nil:
+		return jsonError(err)
+	}
+	return fmt.Errorf("%w: после объекта JSON есть лишние данные", entity.ErrValidation)
+}
+
+func jsonError(err error) error {
+	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		return fmt.Errorf("%w: тело запроса больше %d КБ", entity.ErrValidation, tooLarge.Limit>>10)
+	}
+	return fmt.Errorf("%w: некорректный JSON: %v", entity.ErrValidation, err)
 }
 
 func pathID(r *http.Request, name string) (int64, error) {

@@ -32,8 +32,12 @@ type User struct {
 	CreatedAt    time.Time
 }
 
-// MinPasswordLen — минимальная длина пароля.
-const MinPasswordLen = 8
+// Ограничения длины пароля. Верхняя граница задана в байтах: bcrypt учитывает не
+// больше 72 байт, а буква кириллицы в UTF-8 занимает два.
+const (
+	MinPasswordLen   = 8
+	MaxPasswordBytes = 72
+)
 
 // NewUser проверяет данные регистрации и создаёт пользователя (без хеша пароля:
 // хеширование — забота внешнего слоя).
@@ -56,6 +60,9 @@ func NewUser(email, fullName, phone string, role Role) (User, error) {
 func ValidatePassword(p string) error {
 	if len([]rune(p)) < MinPasswordLen {
 		return fmt.Errorf("%w: пароль короче %d символов", ErrValidation, MinPasswordLen)
+	}
+	if len(p) > MaxPasswordBytes {
+		return fmt.Errorf("%w: пароль длиннее %d байт", ErrValidation, MaxPasswordBytes)
 	}
 	return nil
 }

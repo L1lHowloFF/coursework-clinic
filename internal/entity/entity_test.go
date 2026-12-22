@@ -2,6 +2,7 @@ package entity
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 )
@@ -175,5 +176,19 @@ func TestNewUser(t *testing.T) {
 	}
 	if err := ValidatePassword("1234567"); !errors.Is(err, ErrValidation) {
 		t.Fatal("короткий пароль должен отклоняться")
+	}
+}
+
+// Предел bcrypt — 72 байта, а не символа: 37 букв кириллицы занимают 74 байта.
+func TestPasswordUpperBound(t *testing.T) {
+	for p, ok := range map[string]bool{
+		strings.Repeat("a", 72): true,
+		strings.Repeat("a", 73): false,
+		strings.Repeat("я", 36): true,
+		strings.Repeat("я", 37): false,
+	} {
+		if err := ValidatePassword(p); ok != (err == nil) || (!ok && !errors.Is(err, ErrValidation)) {
+			t.Errorf("пароль %d байт: ошибка %v, допустим: %v", len(p), err, ok)
+		}
 	}
 }
