@@ -12,17 +12,17 @@ sequenceDiagram
     R->>DB: SELECT слот
     R-->>UC: Slot
     Note over UC: entity.NewAppointment:<br/>слот свободен и в будущем
-    UC->>R: CountActive, HasOverlap
-    R-->>UC: ограничения соблюдены
     UC->>R: AppointmentRepo.Create
+    R->>DB: BEGIN, блокировка строки пациента
+    R->>DB: число активных записей и пересечения
     R->>DB: INSERT appointments
-    alt слот уже занят
-        DB-->>R: unique_violation
+    alt лимит, пересечение или слот занят
+        R->>DB: ROLLBACK
         R-->>UC: ErrConflict
         UC-->>H: ErrConflict
         H-->>P: 409 Conflict
     else успешно
-        DB-->>R: id
+        R->>DB: COMMIT
         R-->>UC: Appointment
         UC-->>H: Appointment
         H-->>P: 201 Created

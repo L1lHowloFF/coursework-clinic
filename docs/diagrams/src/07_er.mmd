@@ -33,7 +33,7 @@ erDiagram
         bigserial id PK
         bigint doctor_id FK
         timestamptz starts_at
-        timestamptz ends_at
+        timestamptz ends_at "интервалы врача не пересекаются"
     }
     appointments {
         bigserial id PK
@@ -56,4 +56,11 @@ erDiagram
         text object_key UK
         text thumbnail_key
         timestamptz created_at
+    }
+    object_deletions {
+        text object_key PK
+        int attempts
+        text last_error
+        timestamptz created_at
+        timestamptz next_try
     }

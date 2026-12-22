@@ -19,7 +19,8 @@ OpenAPI 3.0 / Swagger UI, Docker Compose.
 
 Бизнес-правила: слот нельзя занять дважды (гарантируется уникальным индексом БД);
 пациент отменяет запись не позднее чем за 2 часа; не больше 5 активных записей;
-нельзя иметь две записи на одно время.
+нельзя иметь две записи на одно время; интервалы одного врача не пересекаются.
+Ограничения соблюдаются и при одновременных запросах: проверки и вставка выполняются в одной транзакции.
 
 ## Запуск
 
@@ -39,8 +40,16 @@ docker compose up -d --build
 Учётная запись администратора для локального запуска: `admin@clinic.local` / `admin12345`
 (меняется переменными `ADMIN_EMAIL`, `ADMIN_PASSWORD`).
 
-Проверка API (35 сценариев): `python scripts/smoke_test.py`.
-Юнит-тесты: `go test ./...`.
+Проверка API (42 сценария): `python scripts/smoke_test.py`.
+Модульные тесты: `go test ./...`.
+
+Интеграционные тесты одновременных запросов работают с отдельной базой, имя которой
+заканчивается на `_test` (схема в ней пересоздаётся); без переменной они пропускаются:
+
+```
+docker compose exec db psql -U clinic -c "CREATE DATABASE clinic_test"
+TEST_DATABASE_URL="postgres://clinic:clinic@localhost:5433/clinic_test?sslmode=disable" go test ./internal/adapter/repository/
+```
 
 Остановить: `docker compose stop`; удалить вместе с данными: `docker compose down -v`.
 

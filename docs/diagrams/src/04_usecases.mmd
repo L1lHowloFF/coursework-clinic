@@ -29,6 +29,7 @@ classDiagram
         +ListForAppointment(actor, id) MediaFile[]
         +Open(actor, id, thumbnail) Content
         +Delete(actor, id) error
+        +CleanUp() int
     }
     class UserRepository {
         <<interface>>
@@ -43,6 +44,9 @@ classDiagram
         <<interface>>
     }
     class MediaRepository {
+        <<interface>>
+    }
+    class DeletionQueue {
         <<interface>>
     }
     class FileStorage {
@@ -70,6 +74,7 @@ classDiagram
     AppointmentUseCase ..> AppointmentRepository
     AppointmentUseCase ..> SlotRepository
     MediaUseCase ..> MediaRepository
+    MediaUseCase ..> DeletionQueue
     MediaUseCase ..> FileStorage
     MediaUseCase ..> ImageProcessor
     MediaUseCase ..> AppointmentRepository

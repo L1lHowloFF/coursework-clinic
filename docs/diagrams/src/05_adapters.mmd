@@ -20,6 +20,7 @@ classDiagram
     class SlotRepo
     class AppointmentRepo
     class MediaRepo
+    class DeletionRepo
     class MinioStorage
     class ThumbnailMaker
     class BcryptHasher
@@ -42,6 +43,9 @@ classDiagram
     class MediaRepository {
         <<interface>>
     }
+    class DeletionQueue {
+        <<interface>>
+    }
     class FileStorage {
         <<interface>>
     }
@@ -62,6 +66,7 @@ classDiagram
     SlotRepo ..|> SlotRepository
     AppointmentRepo ..|> AppointmentRepository
     MediaRepo ..|> MediaRepository
+    DeletionRepo ..|> DeletionQueue
     MinioStorage ..|> FileStorage
     ThumbnailMaker ..|> ImageProcessor
     BcryptHasher ..|> PasswordHasher

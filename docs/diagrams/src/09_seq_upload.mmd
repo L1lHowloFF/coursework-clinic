@@ -17,7 +17,7 @@ sequenceDiagram
     end
     UC->>MR: Create(метаданные)
     alt ошибка
-        UC->>S3: Delete(объекты)
+        UC->>S3: Delete(объекты) через очередь
         H-->>P: 4xx / 500
     else успешно
         H-->>P: 201 Created
