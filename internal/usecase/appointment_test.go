@@ -59,11 +59,25 @@ type memAppointments struct {
 	items map[int64]entity.Appointment
 }
 
-func (m *memAppointments) Create(_ context.Context, a *entity.Appointment) error {
+func (m *memAppointments) Create(_ context.Context, a *entity.Appointment, maxActive int) error {
+	active := 0
+	probe := entity.Slot{StartsAt: a.StartsAt, EndsAt: a.EndsAt}
 	for _, x := range m.items {
-		if x.SlotID == a.SlotID && x.Active() {
+		if !x.Active() {
+			continue
+		}
+		if x.SlotID == a.SlotID {
 			return entity.ErrConflict
 		}
+		if x.PatientID == a.PatientID {
+			active++
+			if probe.Overlaps(entity.Slot{StartsAt: x.StartsAt, EndsAt: x.EndsAt}) {
+				return entity.ErrConflict
+			}
+		}
+	}
+	if active >= maxActive {
+		return entity.ErrConflict
 	}
 	a.ID = int64(len(m.items) + 1)
 	m.items[a.ID] = *a
@@ -78,29 +92,12 @@ func (m *memAppointments) GetByID(_ context.Context, id int64) (entity.Appointme
 	return a, nil
 }
 
-func (m *memAppointments) Update(_ context.Context, a entity.Appointment) error {
+func (m *memAppointments) Finish(_ context.Context, a entity.Appointment) error {
+	if x := m.items[a.ID]; !x.Active() {
+		return entity.ErrConflict
+	}
 	m.items[a.ID] = a
 	return nil
-}
-
-func (m *memAppointments) CountActiveByPatient(_ context.Context, pid int64) (int, error) {
-	n := 0
-	for _, a := range m.items {
-		if a.PatientID == pid && a.Active() {
-			n++
-		}
-	}
-	return n, nil
-}
-
-func (m *memAppointments) HasOverlap(_ context.Context, pid int64, start, end time.Time) (bool, error) {
-	probe := entity.Slot{StartsAt: start, EndsAt: end}
-	for _, a := range m.items {
-		if a.PatientID == pid && a.Active() && probe.Overlaps(entity.Slot{StartsAt: a.StartsAt, EndsAt: a.EndsAt}) {
-			return true, nil
-		}
-	}
-	return false, nil
 }
 
 var testNow = time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)

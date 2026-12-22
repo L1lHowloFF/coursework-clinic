@@ -42,7 +42,9 @@ type DoctorRepository interface {
 
 // SlotRepository — хранилище расписания.
 type SlotRepository interface {
-	// CreateMany сохраняет слоты, пропуская уже существующие; возвращает число созданных.
+	// CreateMany сохраняет слоты целиком или не сохраняет ничего. Точные повторы
+	// пропускаются, пересечение с другим слотом врача — ErrConflict.
+	// Возвращает число созданных слотов.
 	CreateMany(ctx context.Context, slots []entity.Slot) (int, error)
 	GetByID(ctx context.Context, id int64) (entity.Slot, error)
 	ListByDoctor(ctx context.Context, doctorID int64, from, to time.Time, onlyFree bool) ([]entity.Slot, error)
@@ -50,15 +52,17 @@ type SlotRepository interface {
 
 // AppointmentRepository — хранилище записей на приём.
 type AppointmentRepository interface {
-	// Create сохраняет запись; ErrConflict, если слот уже занят.
-	Create(ctx context.Context, a *entity.Appointment) error
+	// Create атомарно проверяет ограничения пациента и сохраняет запись.
+	// ErrConflict, если слот занят, активных записей уже maxActive или есть
+	// активная запись на пересекающееся время. Проверки и вставка неделимы:
+	// одновременные заявки одного пациента выполняются по очереди.
+	Create(ctx context.Context, a *entity.Appointment, maxActive int) error
 	GetByID(ctx context.Context, id int64) (entity.Appointment, error)
 	ListByPatient(ctx context.Context, patientID int64) ([]entity.Appointment, error)
 	ListByDoctor(ctx context.Context, doctorID int64) ([]entity.Appointment, error)
-	Update(ctx context.Context, a entity.Appointment) error
-	CountActiveByPatient(ctx context.Context, patientID int64) (int, error)
-	// HasOverlap — есть ли у пациента активная запись, пересекающаяся с интервалом.
-	HasOverlap(ctx context.Context, patientID int64, start, end time.Time) (bool, error)
+	// Finish переводит активную запись в конечное состояние (отмена, завершение);
+	// ErrConflict, если запись уже перестала быть активной.
+	Finish(ctx context.Context, a entity.Appointment) error
 }
 
 // MediaRepository — метаданные мультимедийных файлов.

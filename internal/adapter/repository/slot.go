@@ -24,7 +24,16 @@ FROM slots s`
 func (r *SlotRepo) CreateMany(ctx context.Context, slots []entity.Slot) (int, error) {
 	created := 0
 	err := pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
-		for _, s := range slots {
+		for i, s := range slots {
+			if i == 0 {
+				// Расписание одного врача изменяется по очереди.
+				var id int64
+				if err := tx.QueryRow(ctx, `SELECT id FROM doctors WHERE id = $1 FOR NO KEY UPDATE`, s.DoctorID).Scan(&id); err != nil {
+					return mapErr(err, "врач")
+				}
+			}
+			// Слот с тем же началом пропускается только при полном совпадении. Остальные
+			// пересечения отклоняет ограничение slots_no_overlap (код 23P01).
 			tag, err := tx.Exec(ctx,
 				`INSERT INTO slots (doctor_id, starts_at, ends_at) VALUES ($1, $2, $3)
 				 ON CONFLICT (doctor_id, starts_at) DO NOTHING`,
@@ -32,11 +41,26 @@ func (r *SlotRepo) CreateMany(ctx context.Context, slots []entity.Slot) (int, er
 			if err != nil {
 				return mapErr(err, "слот")
 			}
-			created += int(tag.RowsAffected())
+			if tag.RowsAffected() == 1 {
+				created++
+				continue
+			}
+			var same bool
+			err = tx.QueryRow(ctx, `SELECT ends_at = $3 FROM slots WHERE doctor_id = $1 AND starts_at = $2`,
+				s.DoctorID, s.StartsAt, s.EndsAt).Scan(&same)
+			if err != nil {
+				return mapErr(err, "слот")
+			}
+			if !same {
+				return errOverlap
+			}
 		}
 		return nil
 	})
-	return created, err
+	if err != nil {
+		return 0, err
+	}
+	return created, nil
 }
 
 func (r *SlotRepo) GetByID(ctx context.Context, id int64) (entity.Slot, error) {

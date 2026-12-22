@@ -21,9 +21,9 @@ func NewAppointmentUseCase(doctors DoctorRepository, slots SlotRepository, appoi
 
 // Book записывает пациента на слот.
 //
-// Правила: записываться может только пациент; не больше 5 активных записей;
-// нельзя иметь две записи на одно и то же время; слот должен быть свободен
-// (последнее дополнительно гарантирует уникальный индекс в БД).
+// Записываться может только пациент и только на свободный слот в будущем.
+// Лимит активных записей и отсутствие пересечений хранилище проверяет в одной
+// транзакции со вставкой, поэтому одновременные заявки их не нарушат.
 func (uc *AppointmentUseCase) Book(ctx context.Context, actor Actor, slotID int64, complaint string) (entity.Appointment, error) {
 	if actor.Role != entity.RolePatient {
 		return entity.Appointment{}, fmt.Errorf("%w: записываться на приём может только пациент", entity.ErrForbidden)
@@ -36,21 +36,7 @@ func (uc *AppointmentUseCase) Book(ctx context.Context, actor Actor, slotID int6
 	if err != nil {
 		return entity.Appointment{}, err
 	}
-	n, err := uc.appointments.CountActiveByPatient(ctx, actor.UserID)
-	if err != nil {
-		return entity.Appointment{}, err
-	}
-	if n >= entity.MaxActiveAppointments {
-		return entity.Appointment{}, fmt.Errorf("%w: не больше %d активных записей", entity.ErrConflict, entity.MaxActiveAppointments)
-	}
-	overlap, err := uc.appointments.HasOverlap(ctx, actor.UserID, slot.StartsAt, slot.EndsAt)
-	if err != nil {
-		return entity.Appointment{}, err
-	}
-	if overlap {
-		return entity.Appointment{}, fmt.Errorf("%w: у вас уже есть запись на это время", entity.ErrConflict)
-	}
-	if err := uc.appointments.Create(ctx, &a); err != nil {
+	if err := uc.appointments.Create(ctx, &a, entity.MaxActiveAppointments); err != nil {
 		return entity.Appointment{}, err
 	}
 	return uc.appointments.GetByID(ctx, a.ID)
@@ -65,7 +51,7 @@ func (uc *AppointmentUseCase) Cancel(ctx context.Context, actor Actor, id int64)
 	if err := a.Cancel(actor.Role, uc.now()); err != nil {
 		return a, err
 	}
-	return a, uc.appointments.Update(ctx, a)
+	return a, uc.appointments.Finish(ctx, a)
 }
 
 // Complete завершает приём и сохраняет заключение. Только лечащий врач.
@@ -80,7 +66,7 @@ func (uc *AppointmentUseCase) Complete(ctx context.Context, actor Actor, id int6
 	if err := a.Complete(notes, uc.now()); err != nil {
 		return a, err
 	}
-	return a, uc.appointments.Update(ctx, a)
+	return a, uc.appointments.Finish(ctx, a)
 }
 
 // ListMine — записи текущего пользователя: пациента — его визиты, врача — его приёмы.

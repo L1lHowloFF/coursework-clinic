@@ -2,7 +2,7 @@ package repository
 
 import (
 	"context"
-	"time"
+	"fmt"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -26,14 +26,41 @@ JOIN doctors d      ON d.id = a.doctor_id
 JOIN users du       ON du.id = d.user_id
 JOIN specialties sp ON sp.id = d.specialty_id`
 
-func (r *AppointmentRepo) Create(ctx context.Context, a *entity.Appointment) error {
-	err := r.db.QueryRow(ctx,
-		`INSERT INTO appointments (patient_id, doctor_id, slot_id, status, complaint, created_at)
-		 VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-		a.PatientID, a.DoctorID, a.SlotID, a.Status, a.Complaint, a.CreatedAt).Scan(&a.ID)
-	// Нарушение уникального индекса appointments_one_active_per_slot означает,
-	// что слот успел занять другой пациент.
-	return mapErr(err, "запись на этот слот")
+// Create проверяет ограничения пациента и вставляет запись в одной транзакции.
+// Строка пациента блокируется до конца транзакции, поэтому вторая одновременная
+// заявка ждёт первую и видит уже сохранённую ею запись.
+func (r *AppointmentRepo) Create(ctx context.Context, a *entity.Appointment, maxActive int) error {
+	return pgx.BeginFunc(ctx, r.db, func(tx pgx.Tx) error {
+		var id int64
+		err := tx.QueryRow(ctx, `SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE`, a.PatientID).Scan(&id)
+		if err != nil {
+			return mapErr(err, "пациент")
+		}
+		var active int
+		var overlap bool
+		err = tx.QueryRow(ctx,
+			`SELECT count(*) FILTER (WHERE s.ends_at > now()),
+			        coalesce(bool_or(s.starts_at < $3 AND $2 < s.ends_at), false)
+			 FROM appointments a JOIN slots s ON s.id = a.slot_id
+			 WHERE a.patient_id = $1 AND a.status = 'booked'`,
+			a.PatientID, a.StartsAt, a.EndsAt).Scan(&active, &overlap)
+		if err != nil {
+			return err
+		}
+		if active >= maxActive {
+			return fmt.Errorf("%w: не больше %d активных записей", entity.ErrConflict, maxActive)
+		}
+		if overlap {
+			return fmt.Errorf("%w: у вас уже есть запись на это время", entity.ErrConflict)
+		}
+		err = tx.QueryRow(ctx,
+			`INSERT INTO appointments (patient_id, doctor_id, slot_id, status, complaint, created_at)
+			 VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
+			a.PatientID, a.DoctorID, a.SlotID, a.Status, a.Complaint, a.CreatedAt).Scan(&a.ID)
+		// Нарушение уникального индекса appointments_one_active_per_slot означает,
+		// что слот успел занять другой пациент.
+		return mapErr(err, "запись на этот слот")
+	})
 }
 
 func (r *AppointmentRepo) GetByID(ctx context.Context, id int64) (entity.Appointment, error) {
@@ -48,28 +75,19 @@ func (r *AppointmentRepo) ListByDoctor(ctx context.Context, doctorID int64) ([]e
 	return r.list(ctx, appointmentSelect+` WHERE a.doctor_id = $1 ORDER BY s.starts_at DESC`, doctorID)
 }
 
-func (r *AppointmentRepo) Update(ctx context.Context, a entity.Appointment) error {
-	_, err := r.db.Exec(ctx, `UPDATE appointments SET status = $2, doctor_notes = $3 WHERE id = $1`,
+// Finish меняет статус, только если запись всё ещё активна: из двух одновременных
+// запросов (например, отмена и завершение) выполнится один.
+func (r *AppointmentRepo) Finish(ctx context.Context, a entity.Appointment) error {
+	tag, err := r.db.Exec(ctx,
+		`UPDATE appointments SET status = $2, doctor_notes = $3 WHERE id = $1 AND status = 'booked'`,
 		a.ID, a.Status, a.DoctorNotes)
-	return mapErr(err, "запись")
-}
-
-func (r *AppointmentRepo) CountActiveByPatient(ctx context.Context, patientID int64) (int, error) {
-	var n int
-	err := r.db.QueryRow(ctx,
-		`SELECT count(*) FROM appointments a JOIN slots s ON s.id = a.slot_id
-		 WHERE a.patient_id = $1 AND a.status = 'booked' AND s.ends_at > now()`, patientID).Scan(&n)
-	return n, err
-}
-
-func (r *AppointmentRepo) HasOverlap(ctx context.Context, patientID int64, start, end time.Time) (bool, error) {
-	var ok bool
-	err := r.db.QueryRow(ctx,
-		`SELECT EXISTS (
-		   SELECT 1 FROM appointments a JOIN slots s ON s.id = a.slot_id
-		   WHERE a.patient_id = $1 AND a.status = 'booked' AND s.starts_at < $3 AND $2 < s.ends_at)`,
-		patientID, start, end).Scan(&ok)
-	return ok, err
+	if err != nil {
+		return mapErr(err, "запись")
+	}
+	if tag.RowsAffected() == 0 {
+		return fmt.Errorf("%w: запись уже отменена или завершена", entity.ErrConflict)
+	}
+	return nil
 }
 
 func (r *AppointmentRepo) list(ctx context.Context, q string, arg any) ([]entity.Appointment, error) {

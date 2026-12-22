@@ -13,6 +13,9 @@ import (
 	"clinic/internal/entity"
 )
 
+// errOverlap — интервал пересекается с другим слотом врача.
+var errOverlap = fmt.Errorf("%w: интервал пересекается с расписанием врача", entity.ErrConflict)
+
 // mapErr переводит ошибки PostgreSQL в ошибки предметной области.
 func mapErr(err error, what string) error {
 	if err == nil {
@@ -26,6 +29,8 @@ func mapErr(err error, what string) error {
 		switch pg.Code {
 		case "23505": // unique_violation
 			return fmt.Errorf("%w: %s уже существует", entity.ErrConflict, what)
+		case "23P01": // exclusion_violation
+			return errOverlap
 		case "23503": // foreign_key_violation
 			return fmt.Errorf("%w: связанный объект не найден", entity.ErrValidation)
 		}
