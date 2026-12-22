@@ -147,7 +147,7 @@ paths:
     post:
       tags: [Расписание]
       summary: Сформировать расписание (администратор или сам врач)
-      description: Нарезает рабочий интервал на приёмы заданной длительности (10–120 минут). Существующие слоты не дублируются.
+      description: Нарезает рабочий интервал на приёмы заданной длительности (10–120 минут). Точные повторы пропускаются, пересечение с расписанием врача отклоняется целиком (409).
       parameters: [{ $ref: '#/components/parameters/Id' }]
       requestBody:
         required: true
@@ -168,6 +168,7 @@ paths:
               schema: { type: object, properties: { created: { type: integer } } }
         '400': { $ref: '#/components/responses/BadRequest' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
 
   /appointments:
     get:
@@ -361,7 +362,7 @@ components:
       required: [email, password, full_name]
       properties:
         email: { type: string, format: email, example: ivanov@mail.ru }
-        password: { type: string, minLength: 8, example: patient123 }
+        password: { type: string, minLength: 8, maxLength: 72, description: 'Не больше 72 байт в UTF-8 (ограничение bcrypt)', example: patient123 }
         full_name: { type: string, example: Иванов Иван Иванович }
         phone: { type: string, example: '+79990000001' }
 
@@ -394,7 +395,7 @@ components:
       required: [email, password, full_name, specialty_id, cabinet]
       properties:
         email: { type: string, format: email }
-        password: { type: string, minLength: 8 }
+        password: { type: string, minLength: 8, maxLength: 72, description: 'Не больше 72 байт в UTF-8 (ограничение bcrypt)' }
         full_name: { type: string }
         phone: { type: string }
         specialty_id: { type: integer }

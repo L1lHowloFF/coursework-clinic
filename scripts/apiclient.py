@@ -8,11 +8,11 @@ BASE = (sys.argv[1] if len(sys.argv) > 1 else "http://localhost:8080").rstrip("/
 passed = 0
 
 
-def call(method, path, body=None, token=None, raw=None, content_type=None):
+def call(method, path, body=None, token=None, raw=None, content_type=None, trailing=b""):
     headers = {}
     data = None
     if body is not None:
-        data = json.dumps(body).encode()
+        data = json.dumps(body).encode() + trailing
         headers["Content-Type"] = "application/json"
     if raw is not None:
         data, headers["Content-Type"] = raw, content_type

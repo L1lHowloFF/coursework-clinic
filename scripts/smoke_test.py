@@ -71,8 +71,18 @@ check("создание врача пациентом запрещено", s, 40
 s, p, _ = call("POST", "/auth/login", {"email": doctor_email, "password": "doctor123"})
 doctor_token = check("вход врача", s, 200, p)["token"]
 
-s, p, _ = call("GET", f"/doctors?specialty_id={therapist}")
-check("список терапевтов", s, 200, p)
+cardiologist = next(x["id"] for x in specialties if x["name"] == "Кардиолог")
+s, p, _ = call("POST", "/doctors", {"email": f"kardio{suffix}@clinic.local", "password": "doctor123",
+                                    "full_name": "Орлов Денис Игоревич", "specialty_id": cardiologist,
+                                    "cabinet": "310"}, token=admin)
+other = check("создание врача другой специальности", s, 201, p)
+
+s, p, _ = call("POST", "/auth/register", {"email": f"long{suffix}@mail.ru", "password": "я" * 37,
+                                          "full_name": "Длинный Пароль"})
+check("пароль длиннее 72 байт отклонён", s, 400, p)
+
+s, p, _ = call("POST", "/auth/login", {"email": doctor_email, "password": "doctor123"}, trailing=b'{"x":1}')
+check("лишние данные после JSON отклонены", s, 400, p)
 
 # --- Фото врача (мультимедиа) ---
 png = make_png()
@@ -91,6 +101,26 @@ check("подмена типа файла отклонена", s, 400, p)
 s, p, _ = call("GET", f"/doctors/{doctor['id']}")
 assert check("карточка врача с фото", s, 200, p)["photo_url"]
 
+# Фильтр: в выдаче только терапевты, среди них есть наш врач с ожидаемым фото и нет кардиолога.
+s, p, _ = call("GET", f"/doctors?specialty_id={therapist}")
+found = {d["id"]: d for d in check("фильтр по специальности", s, 200, p)}
+assert all(d["specialty_id"] == therapist and d["specialty"] == "Терапевт" for d in found.values()), found
+assert doctor["id"] in found and other["id"] not in found, found.keys()
+assert found[doctor["id"]]["photo_url"].endswith(f"/media/{photo['id']}"), found[doctor["id"]]
+assert found[doctor["id"]]["photo_thumbnail_url"].endswith(f"/media/{photo['id']}/thumbnail")
+s, p, _ = call("GET", f"/doctors?specialty_id={cardiologist}")
+found = {d["id"]: d for d in check("фильтр по другой специальности", s, 200, p)}
+assert other["id"] in found and doctor["id"] not in found
+assert all(d["specialty_id"] == cardiologist for d in found.values())
+assert found[other["id"]]["photo_url"] is None
+
+# Замена фото: новое доступно, прежнее удалено.
+body, ct = multipart("sidorov2.png", make_png(300, 300), "image/png")
+s, p, _ = call("POST", f"/doctors/{doctor['id']}/photo", raw=body, content_type=ct, token=doctor_token)
+check("замена фото врача", s, 201, p)
+s, p, _ = call("GET", f"/media/{photo['id']}")
+check("прежнее фото удалено", s, 404, p)
+
 # --- Расписание ---
 day = (datetime.now(timezone.utc) + timedelta(days=1)).replace(hour=6, minute=0, second=0, microsecond=0)
 s, p, _ = call("POST", f"/doctors/{doctor['id']}/slots",
@@ -102,6 +132,12 @@ s, p, _ = call("POST", f"/doctors/{doctor['id']}/slots",
                {"from": day.isoformat(), "to": (day + timedelta(hours=3)).isoformat(), "duration_minutes": 30},
                token=patient)
 check("генерация расписания пациентом запрещена", s, 403, p)
+
+shifted = day + timedelta(minutes=15)
+s, p, _ = call("POST", f"/doctors/{doctor['id']}/slots",
+               {"from": shifted.isoformat(), "to": (shifted + timedelta(minutes=30)).isoformat(), "duration_minutes": 30},
+               token=doctor_token)
+check("пересечение в расписании врача отклонено", s, 409, p)
 
 s, p, _ = call("GET", f"/doctors/{doctor['id']}/slots?free=true")
 slots = check("свободные слоты", s, 200, p)
